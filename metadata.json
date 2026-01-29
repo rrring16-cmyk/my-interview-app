@@ -1,0 +1,8 @@
+{
+  "name": "InterViewSync AI",
+  "description": "An automated end-to-end interview scheduling platform that synchronizes interviewer availability with candidate selection, powered by Gemini AI for smart candidate insights.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}

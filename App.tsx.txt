@@ -1,0 +1,330 @@
+
+import React, { useState, useEffect } from 'react';
+import { Layout } from './components/Layout';
+import { Role, Region, InterviewType, Slot, Booking } from './types';
+import { REGIONS, INITIAL_SLOTS } from './constants';
+import { 
+  Plus, Calendar, User, Clock, CheckCircle2, MapPin, 
+  Video, Phone, Trash2, Database, ChevronRight, X, Mail, Info, Headphones, AlertCircle, Download, CalendarPlus, Loader2
+} from 'lucide-react';
+
+/**
+ * 【重要】這裡填寫您從 Google Apps Script 部署後得到的網址
+ */
+const SHEET_API_URL = ""; 
+
+// --- 下載行事曆的功能 ---
+const downloadICS = (booking: Booking) => {
+  const summary = `面試通知: ${booking.candidateName} (${booking.type === InterviewType.VIDEO ? '視訊' : '現場'})`;
+  const description = `姓名: ${booking.candidateName}\n電話: ${booking.candidatePhone}\n地點: ${booking.region}\n時間: ${booking.preferredTime}`;
+  const now = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  const icsContent = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT',
+    `DTSTAMP:${now}`, `DTSTART:${now}`, `DTEND:${now}`,
+    `SUMMARY:${summary}`, `DESCRIPTION:${description}`,
+    'END:VEVENT', 'END:VCALENDAR'
+  ].join('\r\n');
+  const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = window.URL.createObjectURL(blob);
+  link.setAttribute('download', `面試預約_${booking.candidateName}.ics`);
+  link.click();
+};
+
+// --- 求職者填表介面 ---
+const CandidatePanel: React.FC<{
+  slots: Slot[];
+  onSubmitBooking: (time: string, type: InterviewType, sid?: string, info?: any) => Promise<boolean>;
+}> = ({ slots, onSubmitBooking }) => {
+  const [selectedRegion, setSelectedRegion] = useState<Region | null>(null);
+  const [interviewType, setInterviewType] = useState<InterviewType | null>(null);
+  const [formData, setFormData] = useState({ name: '', phone: '', email: '' });
+  const [status, setStatus] = useState<'IDLE' | 'SUCCESS'>('IDLE');
+
+  if (status === 'SUCCESS') return (
+    <div className="max-w-xl mx-auto py-20 text-center space-y-8">
+      <div className="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto"><CheckCircle2 size={40} /></div>
+      <h2 className="text-3xl font-black text-slate-900">預約成功！</h2>
+      <p className="text-slate-500 font-bold">我們已收到您的資訊，請留意電子郵件通知。</p>
+      <button onClick={() => window.location.reload()} className="bg-slate-900 text-white px-8 py-3 rounded-xl font-bold">完成</button>
+    </div>
+  );
+
+  if (!selectedRegion) return (
+    <div className="space-y-12 py-10">
+      <div className="text-center space-y-4">
+        <h2 className="text-4xl font-black text-slate-900">您想在哪個地區工作？</h2>
+        <p className="text-slate-400 font-bold">請選擇您的首選辦公分部</p>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+        {REGIONS.map(r => (
+          <button key={r} onClick={() => setSelectedRegion(r)} className="bg-white p-8 rounded-[2rem] border border-slate-100 shadow-sm hover:border-indigo-600 transition-all text-center group">
+            <MapPin className="mx-auto mb-4 text-slate-300 group-hover:text-indigo-600" size={32} />
+            <div className="font-black text-lg">{r}</div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  if (!interviewType) return (
+    <div className="max-w-4xl mx-auto space-y-8">
+      <button onClick={() => setSelectedRegion(null)} className="text-slate-400 font-bold flex items-center gap-2 hover:text-slate-600">
+        <ChevronRight className="rotate-180" size={16}/> 返回選擇地區
+      </button>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <button onClick={() => setInterviewType(InterviewType.IN_PERSON)} className="bg-white p-10 rounded-[2.5rem] border border-slate-100 shadow-sm hover:border-emerald-500 transition-all text-left group">
+          <div className="w-14 h-14 bg-emerald-50 text-emerald-500 rounded-2xl flex items-center justify-center mb-6 group-hover:bg-emerald-500 group-hover:text-white transition-all">
+            <Phone size={28}/>
+          </div>
+          <h3 className="text-2xl font-black text-slate-800">現場面試</h3>
+          <p className="text-slate-400 font-medium mt-2">填寫基本資料後，我們的人資團隊將在 24 小時內與您電聯預約面試時間。</p>
+        </button>
+        <button onClick={() => setInterviewType(InterviewType.VIDEO)} className="bg-white p-10 rounded-[2.5rem] border border-slate-100 shadow-sm hover:border-indigo-500 transition-all text-left group">
+          <div className="w-14 h-14 bg-indigo-50 text-indigo-500 rounded-2xl flex items-center justify-center mb-6 group-hover:bg-indigo-500 group-hover:text-white transition-all">
+            <Video size={28}/>
+          </div>
+          <h3 className="text-2xl font-black text-slate-800">視訊面試</h3>
+          <p className="text-slate-400 font-medium mt-2">直接在線上選取合適的面試時段，我們會將視訊連結發送至您的電子郵件。</p>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-8">
+      <button onClick={() => setInterviewType(null)} className="text-slate-400 font-bold flex items-center gap-2 hover:text-slate-600">
+        <ChevronRight className="rotate-180" size={16}/> 返回選擇模式
+      </button>
+      <div className="bg-white p-10 rounded-[2.5rem] border border-slate-100 shadow-xl space-y-8">
+        <div className="space-y-2">
+          <h3 className="text-2xl font-black text-slate-800">填寫應徵資訊</h3>
+          <p className="text-slate-400 text-sm font-medium">請提供正確的聯繫方式，以便我們發送面試通知。</p>
+        </div>
+        
+        <div className="space-y-4">
+          <div className="relative">
+            <User className="absolute left-4 top-4 text-slate-300" size={20}/>
+            <input type="text" placeholder="真實姓名" className="w-full pl-12 pr-4 py-4 bg-slate-50 border-none rounded-2xl font-bold focus:ring-2 focus:ring-indigo-500 outline-none" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})}/>
+          </div>
+          <div className="relative">
+            <Phone className="absolute left-4 top-4 text-slate-300" size={20}/>
+            <input type="tel" placeholder="手機號碼" className="w-full pl-12 pr-4 py-4 bg-slate-50 border-none rounded-2xl font-bold focus:ring-2 focus:ring-indigo-500 outline-none" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})}/>
+          </div>
+          <div className="relative">
+            <Mail className="absolute left-4 top-4 text-slate-300" size={20}/>
+            <input type="email" placeholder="電子郵件" className="w-full pl-12 pr-4 py-4 bg-slate-50 border-none rounded-2xl font-bold focus:ring-2 focus:ring-indigo-500 outline-none" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})}/>
+          </div>
+        </div>
+        
+        <div className="pt-6 space-y-4">
+          <div className="flex items-center gap-2 mb-2">
+            <Clock size={16} className="text-indigo-600" />
+            <p className="text-xs font-black text-slate-400 uppercase tracking-widest">請選擇您方便的時段</p>
+          </div>
+          {interviewType === InterviewType.IN_PERSON ? (
+            <div className="grid grid-cols-2 gap-4">
+              {['上午 (09:00-12:00)', '下午 (14:00-17:00)'].map(t => (
+                <button 
+                  key={t} 
+                  onClick={() => onSubmitBooking(t, InterviewType.IN_PERSON, undefined, { ...formData, region: selectedRegion }).then(() => setStatus('SUCCESS'))} 
+                  className="p-4 bg-emerald-50 text-emerald-700 rounded-2xl font-bold hover:bg-emerald-600 hover:text-white transition-all shadow-sm"
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {slots.filter(s => s.region === selectedRegion && !s.isBooked).length > 0 ? (
+                slots.filter(s => s.region === selectedRegion && !s.isBooked).map(s => (
+                  <button 
+                    key={s.id} 
+                    onClick={() => onSubmitBooking(s.startTime, InterviewType.VIDEO, s.id, { ...formData, region: selectedRegion }).then(() => setStatus('SUCCESS'))} 
+                    className="w-full p-5 bg-indigo-50 text-indigo-700 rounded-2xl font-bold hover:bg-indigo-600 hover:text-white transition-all text-left flex justify-between items-center group shadow-sm"
+                  >
+                    <span>{new Date(s.startTime).toLocaleString('zh-TW', { dateStyle: 'long', timeStyle: 'short' })}</span>
+                    <ChevronRight size={18} className="opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </button>
+                ))
+              ) : (
+                <div className="bg-slate-50 p-10 rounded-2xl text-center border border-dashed border-slate-200">
+                   <p className="text-slate-400 font-bold italic">目前暫無可預約的視訊時段</p>
+                   <p className="text-xs text-slate-300 mt-2">請考慮選擇「現場面試」以便人資與您聯繫</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// --- 人資總表 ---
+const HRDashboard: React.FC<{ bookings: Booking[], isLoading: boolean }> = ({ bookings, isLoading }) => (
+  <div className="space-y-6 animate-in fade-in duration-500">
+    <div className="flex justify-between items-end mb-4">
+      <div className="space-y-1">
+        <h2 className="text-3xl font-black text-slate-800">預約管理看板</h2>
+        <p className="text-slate-400 font-medium">即時追蹤所有求職者的面試排程</p>
+      </div>
+      <div className="flex items-center gap-2 text-[10px] font-black text-emerald-600 bg-emerald-50 px-4 py-2 rounded-full uppercase tracking-widest border border-emerald-100">
+        <div className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></div>
+        Cloud Synced
+      </div>
+    </div>
+
+    <div className="bg-white rounded-[2.5rem] border border-slate-100 shadow-2xl overflow-hidden min-h-[400px]">
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center h-[400px] text-slate-300 gap-4 font-black">
+          <Loader2 className="animate-spin text-indigo-500" size={48} />
+          <p>正在同步雲端資料...</p>
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead className="bg-slate-50/50 text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] border-b border-slate-50">
+              <tr>
+                <th className="px-10 py-6">面試資訊</th>
+                <th className="px-10 py-6">求職者詳情</th>
+                <th className="px-10 py-6">地點/狀態</th>
+                <th className="px-10 py-6">動作</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-50">
+              {bookings.map(b => (
+                <tr key={b.id} className="hover:bg-slate-50/50 transition-colors group">
+                  <td className="px-10 py-8">
+                    <div className="flex items-center gap-4">
+                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${b.type === InterviewType.VIDEO ? 'bg-indigo-50 text-indigo-600' : 'bg-emerald-50 text-emerald-600'}`}>
+                        {b.type === InterviewType.VIDEO ? <Video size={20}/> : <Phone size={20}/>}
+                      </div>
+                      <div>
+                        <div className="font-black text-slate-800 text-base">{b.type}</div>
+                        <div className="text-sm font-bold text-slate-400">{b.type === InterviewType.VIDEO ? new Date(b.preferredTime).toLocaleString('zh-TW') : b.preferredTime}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-10 py-8">
+                    <div className="font-black text-slate-900 text-lg">{b.candidateName}</div>
+                    <div className="flex items-center gap-2 text-slate-400 font-bold text-sm mt-1">
+                      <Phone size={14} /> {b.candidatePhone}
+                    </div>
+                  </td>
+                  <td className="px-10 py-8">
+                    <div className="space-y-2">
+                       <span className="inline-block px-4 py-1.5 bg-slate-100 rounded-xl text-xs font-black text-slate-600">{b.region}</span>
+                       <div className="flex items-center gap-1.5 text-emerald-500 text-[10px] font-black uppercase tracking-widest">
+                         <CheckCircle2 size={12}/> Confirmed
+                       </div>
+                    </div>
+                  </td>
+                  <td className="px-10 py-8">
+                    <button 
+                      onClick={() => downloadICS(b)} 
+                      className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-100 rounded-xl text-indigo-600 text-xs font-black shadow-sm hover:shadow-md hover:border-indigo-100 transition-all active:scale-95"
+                    >
+                      <Download size={14}/> 匯出 ics
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {bookings.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="py-32 text-center text-slate-300">
+                    <div className="flex flex-col items-center gap-4 opacity-50">
+                      <Database size={64}/>
+                      <p className="font-black text-xl">目前尚無預約紀錄</p>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  </div>
+);
+
+// --- 主程式 ---
+const App: React.FC = () => {
+  const [role, setRole] = useState<Role>(Role.CANDIDATE);
+  const [slots, setSlots] = useState<Slot[]>(INITIAL_SLOTS);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    if (role === Role.HR) {
+      const load = async () => {
+        if (!SHEET_API_URL) return;
+        setIsLoading(true);
+        try {
+          const res = await fetch(SHEET_API_URL + "?action=get");
+          const data = await res.json();
+          setBookings(data);
+        } catch (e) { 
+          console.error("Fetch Error:", e);
+          // 如果出錯，回退到空列表
+          setBookings([]);
+        } finally { 
+          setIsLoading(false); 
+        }
+      };
+      load();
+    }
+  }, [role]);
+
+  const handleSubmit = async (time: string, type: InterviewType, sid?: string, info?: any) => {
+    const b: Booking = { 
+      id: `b-${Date.now()}`, 
+      slotId: sid, 
+      type, 
+      region: info.region, 
+      candidateName: info.name, 
+      candidatePhone: info.phone, 
+      candidateEmail: info.email, 
+      preferredTime: time, 
+      status: 'CONFIRMED', 
+      createdAt: new Date().toISOString() 
+    };
+    
+    // 傳送到 Google 試算表
+    if (SHEET_API_URL) {
+      try {
+        await fetch(SHEET_API_URL, { 
+          method: 'POST', 
+          mode: 'no-cors', 
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(b) 
+        });
+      } catch (e) {
+        console.error("Sheet API POST failed:", e);
+      }
+    }
+    
+    // 本地狀態更新
+    setBookings([b, ...bookings]);
+    if (sid) setSlots(slots.map(s => s.id === sid ? {...s, isBooked: true} : s));
+    return true;
+  };
+
+  return (
+    <Layout activeRole={role} onRoleChange={setRole}>
+      {role === Role.HR && <HRDashboard bookings={bookings} isLoading={isLoading} />}
+      {role === Role.CANDIDATE && <CandidatePanel slots={slots} onSubmitBooking={handleSubmit} />}
+      {role === Role.INTERVIEWER && (
+        <div className="py-32 text-center text-slate-400 font-bold max-w-md mx-auto space-y-4">
+          <div className="w-20 h-20 bg-slate-100 rounded-3xl flex items-center justify-center mx-auto text-slate-300">
+            <Info size={40}/>
+          </div>
+          <h2 className="text-2xl font-black text-slate-800">面試官功能開發中</h2>
+          <p>目前請先由 HR 使用「預約總表」管理所有行程。面試官視圖將在下一版上線。</p>
+        </div>
+      )}
+    </Layout>
+  );
+};
+
+export default App;
